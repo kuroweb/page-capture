@@ -60,11 +60,18 @@ struct ImageCropper {
 }
 
 struct ImageDiffer {
-    private let sampleSize = 64
-    private let changeThreshold = 0.02
+    private let sampleSize = 128
+    private let gridSize = 8
+    /// 画像全体の平均 diff（白地が多いページ向けに従来より敏感）
+    private let meanChangeThreshold = 0.008
+    /// いずれかのグリッドセルでこの値を超えれば変化とみなす（見出し・目次など局所変化向け）
+    private let cellChangeThreshold = 0.035
 
     func hasChanged(since previous: CGImage, current: CGImage) -> Bool {
-        differenceRatio(between: previous, and: current) > changeThreshold
+        guard let metrics = differenceMetrics(between: previous, and: current) else {
+            return true
+        }
+        return metrics.mean > meanChangeThreshold || metrics.maxCell > cellChangeThreshold
     }
 
     func isSimilar(since previous: CGImage, current: CGImage) -> Bool {
@@ -72,15 +79,46 @@ struct ImageDiffer {
     }
 
     func differenceRatio(between a: CGImage, and b: CGImage) -> Double {
+        differenceMetrics(between: a, and: b)?.mean ?? 1
+    }
+
+    private struct DifferenceMetrics {
+        let mean: Double
+        let maxCell: Double
+    }
+
+    private func differenceMetrics(between a: CGImage, and b: CGImage) -> DifferenceMetrics? {
         guard let left = downsample(a), let right = downsample(b), left.count == right.count else {
-            return 1
+            return nil
         }
 
-        var sum = 0.0
-        for index in left.indices {
-            sum += abs(Double(left[index]) - Double(right[index])) / 255.0
+        let cellPixels = (sampleSize / gridSize) * (sampleSize / gridSize)
+        var totalSum = 0.0
+        var maxCellDiff = 0.0
+
+        for row in 0..<gridSize {
+            for col in 0..<gridSize {
+                let startX = col * (sampleSize / gridSize)
+                let startY = row * (sampleSize / gridSize)
+                var cellSum = 0.0
+
+                for y in startY..<(startY + sampleSize / gridSize) {
+                    for x in startX..<(startX + sampleSize / gridSize) {
+                        let index = y * sampleSize + x
+                        cellSum += abs(Double(left[index]) - Double(right[index])) / 255.0
+                    }
+                }
+
+                let cellMean = cellSum / Double(cellPixels)
+                maxCellDiff = max(maxCellDiff, cellMean)
+                totalSum += cellSum
+            }
         }
-        return sum / Double(left.count)
+
+        return DifferenceMetrics(
+            mean: totalSum / Double(left.count),
+            maxCell: maxCellDiff
+        )
     }
 
     private func downsample(_ image: CGImage) -> [UInt8]? {

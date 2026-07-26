@@ -31,9 +31,9 @@ enum PageTurnDirectionMode: String, Codable, CaseIterable, Identifiable {
         case .auto:
             "自動"
         case .left:
-            "左 (←) 縦書き"
+            "←"
         case .right:
-            "右 (→) 横書き"
+            "→"
         }
     }
 
